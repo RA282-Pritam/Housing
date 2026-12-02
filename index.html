@@ -35,7 +35,7 @@
       <div class="flex items-center gap-3">
         <div class="w-9 h-9 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400 font-bold text-base">SG</div>
         <div>
-          <h1 class="text-sm md:text-base font-bold text-white tracking-tight">Housing Campaign Performance</h1>
+          <h1 class="text-sm md:text-base font-bold text-white tracking-tight">Campaign Performance & Lead Fulfillment</h1>
           <p class="text-[11px] text-slate-400">Live data from Google Sheet · <span id="lastSyncText">Loading…</span></p>
         </div>
       </div>
@@ -589,7 +589,7 @@
       const grpPendingTotal = projectSelected ? 0 : sum('groupPending');
       const rate = totalReq > 0 ? ((totalDel / totalReq) * 100).toFixed(1) : '0.0';
 
-      setText('kpiTotalBudget', formatINR(sum('budget')));
+      setText('kpiTotalBudget', formatINR(sumUnique('budget')));   // Project select par unique project budget
       setText('kpiTotalSpend', formatINR(sum('costShare')));
       setText('kpiLeadsRequired', formatNumber(totalReq));
       setText('kpiLeadsDelivered', formatNumber(totalDel));
