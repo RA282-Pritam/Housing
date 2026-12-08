@@ -16,8 +16,8 @@
       position: sticky; top: 0; background-color: #111a2e; z-index: 30;
       box-shadow: 0 1px 0 rgba(51, 65, 85, 0.8);
     }
-    .col-sticky-1 { position: sticky; left: 0; width: 250px; min-width: 250px; max-width: 250px; background-color: #0b1324; z-index: 20; }
-    .col-sticky-2 { position: sticky; left: 250px; width: 150px; min-width: 150px; max-width: 150px; background-color: #0b1324; z-index: 20; box-shadow: 4px 0 8px -2px rgba(0,0,0,0.5); }
+    .col-sticky-1 { position: sticky; left: 0; width: 220px; min-width: 220px; max-width: 220px; background-color: #0b1324; z-index: 20; }
+    .col-sticky-2 { position: sticky; left: 220px; width: 140px; min-width: 140px; max-width: 140px; background-color: #0b1324; z-index: 20; box-shadow: 4px 0 8px -2px rgba(0,0,0,0.5); }
     .col-sticky-3 { position: sticky; left: 265px; width: 210px; min-width: 210px; max-width: 210px; background-color: #0b1324; z-index: 20; box-shadow: 4px 0 8px -2px rgba(0,0,0,0.5); }
     thead th.col-sticky-1, thead th.col-sticky-2, thead th.col-sticky-3 { z-index: 45; background-color: #141f36; }
     tr:hover .col-sticky-1, tr:hover .col-sticky-2, tr:hover .col-sticky-3 { background-color: #162238 !important; }
@@ -116,6 +116,12 @@
         </select>
       </div>
       <div>
+        <label class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">Source (Group-wise)</label>
+        <select id="sourceFilter" onchange="handleFilterChange('source')" class="w-full bg-slate-800/90 border border-slate-700/80 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500">
+          <option value="ALL">All Sources</option>
+        </select>
+      </div>
+      <div>
         <label class="block text-[10px] font-semibold text-slate-400 uppercase tracking-wider mb-1">CPL Status</label>
         <select id="cplStatusFilter" onchange="handleFilterChange('cplStatus')" class="w-full bg-slate-800/90 border border-slate-700/80 rounded-lg px-2 py-1.5 text-xs text-white focus:outline-none focus:ring-1 focus:ring-blue-500">
           <option value="ALL">All CPL</option>
@@ -136,9 +142,10 @@
         <h2 class="text-xs font-bold text-white">Priority (Group-wise)</h2>
         <div id="priorityChips" class="flex flex-col gap-1.5 mt-2"></div>
         <p class="text-[10px] text-slate-500 mt-2 leading-relaxed">
-          <b class="text-rose-300">P1</b>: delivery pending + spent &gt; delivered × ₹225<br>
+          <b class="text-rose-300">P1</b>: Cost Share &gt; Budget (Remaining Budget minus me)<br>
           <b class="text-amber-300">P2</b>: CPL diff &gt; 30% + delivery 55–100%<br>
-          <b class="text-violet-300">P3</b>: CPL diff &gt; 30% + delivery &lt; 55%
+          <b class="text-violet-300">P3</b>: CPL diff &gt; 30% + delivery &lt; 55%<br>
+          <span class="text-slate-400">Group Req. CPL = Remaining Budget ÷ highest Project Pending</span>
         </p>
       </div>
     </aside>
@@ -289,7 +296,6 @@
     const SHEET_GID = '0';                       // tab ka gid (URL me #gid=0)
     const DEFAULT_REQUIRED_CPL = 225;              // Required CPL khali ho to ye value lagegi
     // ---- Priority classification rules ----
-    const EXPECTED_CPL_RATE = 225;        // Expected Budget = Leads Delivered × ₹225
     const CPL_DIFF_LIMIT = 30;            // CPL Difference > 30% => P2 / P3
     const GOOD_DELIVERY_MIN = 55;         // Delivery Completion 55%–100% => P2, below 55% => P3
     const PRIORITY_ORDER = { 'P1': 1, 'P2': 2, 'P3': 3, 'To Be Checked': 4 };
@@ -367,7 +373,8 @@
       budget:         { keys: ['budget'], fallback: 9 },
       requiredCpl:    { keys: ['requiredcpl'], fallback: 10 },
       currentCpl:     { keys: ['currentcpl'], fallback: 11 },
-      cplStatus:      { keys: ['cplstatus'], fallback: 12 }
+      cplStatus:      { keys: ['cplstatus'], fallback: 12 },
+      source:         { keys: ['source'], fallback: 13 }          // Column N: Google / Other
     };
 
     function buildColumnMap(headerRow) {
@@ -387,6 +394,24 @@
       }
       return map;
     }
+
+    // Source: "google" / "GOOGLE " -> "Google"; khali -> "Not Set"
+    function normalizeSource(v) {
+      const t = String(v || '').trim().replace(/\s+/g, ' ');
+      if (!t) return 'Not Set';
+      return t.charAt(0).toUpperCase() + t.slice(1).toLowerCase();
+    }
+
+    // Group-wise source: group ke kisi bhi member ka source match kare to poora group aayega
+    let groupSourceMap = new Map();   // groupCode -> Set(sources)
+    function buildGroupSourceMap() {
+      groupSourceMap = new Map();
+      allCampaigns.forEach(r => {
+        if (!groupSourceMap.has(r.groupCode)) groupSourceMap.set(r.groupCode, new Set());
+        groupSourceMap.get(r.groupCode).add(r.source);
+      });
+    }
+    const groupHasSource = (code, src) => src === 'ALL' || (groupSourceMap.get(code) || new Set()).has(src);
 
     function normalizeRow(cols, map, idx) {
       const get = (f) => cols[map[f]];
@@ -418,7 +443,8 @@
         budget: cleanNum(get('budget')) || (req * reqCpl),
         requiredCpl: reqCpl,
         currentCpl: curCpl,
-        cplStatus: cplStat
+        cplStatus: cplStat,
+        source: normalizeSource(get('source'))
       };
       row.remainingBudget = row.budget - row.costShare;   // Remaining Budget = Budget − Cost Share
       return row;
@@ -428,19 +454,22 @@
     function computeGroupPriorities(rows) {
       const agg = new Map();
       rows.forEach(r => {
-        if (!agg.has(r.groupCode)) agg.set(r.groupCode, { leadsRequired: 0, leadsDelivered: 0, costShare: 0, reqCplSum: 0, n: 0 });
+        if (!agg.has(r.groupCode)) agg.set(r.groupCode, { leadsRequired: 0, leadsDelivered: 0, costShare: 0, budget: 0, maxProjectPending: 0, n: 0 });
         const a = agg.get(r.groupCode);
         a.leadsRequired += r.leadsRequired;
         a.leadsDelivered += r.leadsDelivered;
         a.costShare += r.costShare;
-        a.reqCplSum += r.requiredCpl;
+        a.budget += r.budget;
+        a.maxProjectPending = Math.max(a.maxProjectPending, r.projectPending);
         a.n++;
       });
       const map = new Map();
       agg.forEach((a, code) => {
-        const requiredCpl = a.n ? a.reqCplSum / a.n : DEFAULT_REQUIRED_CPL;
+        // Group Required CPL = Group Remaining Budget ÷ Highest Project Pending (members me se)
+        const remainingBudget = a.budget - a.costShare;
+        const requiredCpl = (a.maxProjectPending > 0 && remainingBudget > 0) ? remainingBudget / a.maxProjectPending : 0;
         const currentCpl = (a.leadsDelivered > 0 && a.costShare > 0) ? a.costShare / a.leadsDelivered : 0;   // group CPL = Spent ÷ Delivered
-        map.set(code, { ...a, requiredCpl, currentCpl, ...classifyPriority({ ...a, requiredCpl, currentCpl }) });
+        map.set(code, { ...a, remainingBudget, requiredCpl, currentCpl, ...classifyPriority({ ...a, requiredCpl, currentCpl }) });
       });
       return map;
     }
@@ -449,21 +478,22 @@
     function classifyPriority(r) {
       const req = r.leadsRequired, deliv = r.leadsDelivered, spent = r.costShare;
       const deliveryPct = req > 0 ? (deliv / req) * 100 : 0;
-      const deliveryPending = deliv < req;
-      const expectedBudget = deliv * EXPECTED_CPL_RATE;
-      const overBudget = spent > expectedBudget;
-      const overrunPct = (overBudget && expectedBudget > 0) ? ((spent - expectedBudget) / expectedBudget) * 100 : null;
+      // P1 (naya rule): Budget − Cost Share minus me ho, yaani Cost Share > Budget
+      const budget = r.budget || 0;
+      const remainingBudget = budget - spent;
+      const overBudget = spent > budget && spent > 0;
+      const overrunPct = (overBudget && budget > 0) ? ((spent - budget) / budget) * 100 : null;   // budget se kitna % zyada kharch
       // Current CPL sheet se; agar khali ho par spend aur delivery ho to Spent / Delivered se
       const effCpl = r.currentCpl > 0 ? r.currentCpl : (deliv > 0 && spent > 0 ? spent / deliv : 0);
       const cplDiffPct = (r.requiredCpl > 0 && effCpl > 0) ? ((effCpl - r.requiredCpl) / r.requiredCpl) * 100 : null;
       const highCplDiff = cplDiffPct !== null && cplDiffPct > CPL_DIFF_LIMIT;
 
       let priority = 'To Be Checked';
-      if (deliveryPending && overBudget) priority = 'P1';
+      if (overBudget) priority = 'P1';
       else if (highCplDiff && deliveryPct >= GOOD_DELIVERY_MIN && deliveryPct <= 100) priority = 'P2';
       else if (highCplDiff && deliveryPct < GOOD_DELIVERY_MIN) priority = 'P3';
 
-      return { deliveryPct, expectedBudget, overrunPct, cplDiffPct, priority, priorityRank: PRIORITY_ORDER[priority] };
+      return { deliveryPct, remainingBudget, overrunPct, cplDiffPct, priority, priorityRank: PRIORITY_ORDER[priority] };
     }
 
     function setSheetStatus(state, text) {
@@ -556,6 +586,7 @@
         if (parsed.length === 0) throw new Error('Sheet me koi valid campaign row nahi mili (Row 1 me headings check karein)');
 
         allCampaigns = parsed;
+        buildGroupSourceMap();
         setSheetStatus('ok', `Live · ${allCampaigns.length} rows`);
         document.getElementById('lastSyncText').textContent =
           'Last synced ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
@@ -719,9 +750,9 @@
     };
     const fmtPct = v => (v === null || v === undefined || isNaN(v)) ? '—' : `${v > 0 ? '+' : ''}${v.toFixed(1)}%`;
     function priorityBadgeHTML(r) {
-      const tip = `Delivery: ${r.deliveryPct.toFixed(1)}% | Expected Budget: ${formatINR(r.expectedBudget)} | Spent: ${formatINR(r.costShare)} | CPL Diff: ${fmtPct(r.cplDiffPct)}`;
+      const tip = `Budget: ${formatINR(r.budget)} | Spent: ${formatINR(r.costShare)} | Remaining: ${formatINR(r.remainingBudget)} | Delivery: ${r.deliveryPct.toFixed(1)}% | CPL Diff: ${fmtPct(r.cplDiffPct)}`;
       let sub = '';
-      if (r.priority === 'P1') sub = r.overrunPct === null ? 'Spent, 0 delivered' : `+${r.overrunPct.toFixed(1)}% over`;
+      if (r.priority === 'P1') sub = r.overrunPct === null ? 'Spent, no budget' : `+${r.overrunPct.toFixed(1)}% over`;
       else if (r.priority === 'P2' || r.priority === 'P3') sub = `CPL ${fmtPct(r.cplDiffPct)}`;
       return `<div class="flex flex-col items-center gap-0.5" title="${escapeHTML(tip)}">
         <span class="px-2 py-0.5 rounded text-[10px] font-bold border ${PRIORITY_STYLE[r.priority]}">${r.priority === 'To Be Checked' ? 'TO BE CHECKED' : r.priority}</span>
@@ -773,7 +804,9 @@
         const okCount = m.filter(r => r.cplStatus === 'CPL OK').length;
         const leadsDelivered = sumK('leadsDelivered');
         const costShare = sumK('costShare');
-        const requiredCpl = m.length ? Math.round(sumK('requiredCpl') / m.length) : DEFAULT_REQUIRED_CPL;
+        const gpInfo = groupPriorityMap.get(g.groupCode);
+        const requiredCpl = gpInfo ? gpInfo.requiredCpl : 0;               // Remaining Budget ÷ Highest Project Pending
+        const maxProjectPending = gpInfo ? gpInfo.maxProjectPending : 0;
         const currentCpl = (leadsDelivered > 0 && costShare > 0) ? Math.round(costShare / leadsDelivered) : 0;
         return {
           ...g,
@@ -789,6 +822,7 @@
           budget: sumK('budget'),
           remainingBudget: sumK('budget') - costShare,
           requiredCpl,
+          maxProjectPending,
           currentCpl,
           highCount,
           cplStatus: highCount > 0 ? 'CPL HIGH' : (okCount > 0 ? 'CPL OK' : 'CPL NOT CALCULATED'),
@@ -878,7 +912,11 @@
               <span class="text-[10px] font-semibold text-slate-400 bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5">${g.memberCount} member${g.memberCount > 1 ? 's' : ''}</span>
             </span>
           </td>
-          <td class="py-3 px-3 text-slate-200 font-medium truncate col-sticky-2 border-r border-slate-700/70" title="${escapeHTML(g.groupName)}">${escapeHTML(g.groupName)}</td>
+          <td class="py-2.5 px-3 text-slate-200 font-medium col-sticky-2 border-r border-slate-700/70" title="${escapeHTML(g.groupName)}">
+            <div class="truncate">${escapeHTML(g.groupName)}</div>
+            <div class="mt-0.5 flex flex-wrap gap-1">${[...(groupSourceMap.get(g.groupCode) || [])].map(x =>
+              `<span class="px-1.5 py-px rounded text-[9px] font-semibold border ${x === 'Google' ? 'bg-sky-500/10 text-sky-300 border-sky-500/30' : x === 'Not Set' ? 'bg-slate-800 text-slate-500 border-slate-700' : 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/30'}">${escapeHTML(x)}</span>`).join('')}</div>
+          </td>
           <td class="py-2.5 px-2.5 text-center whitespace-nowrap" title="${g.openCount} Open · ${g.metCount} Met">${statusBadgeHTML(g.status)}</td>
           <td class="py-2.5 px-3 min-w-[120px]">${fulfillmentHTML(g.leadsDelivered, g.leadsRequired)}</td>
           <td class="py-2.5 px-2.5 text-right font-bold text-slate-100">${formatNumber(g.leadsRequired)}</td>
@@ -888,8 +926,14 @@
           <td class="py-2.5 px-3 text-right font-bold text-white">${formatINR(g.budget)}</td>
           <td class="py-2.5 px-3 text-right text-indigo-300 font-mono text-xs whitespace-nowrap font-semibold">${formatINR(g.costShare)}${spentPctHTML(g.costShare, g.budget)}</td>
           <td class="py-2.5 px-3 text-right font-mono text-xs font-bold whitespace-nowrap ${remClass(g.remainingBudget)}">${g.remainingBudget < 0 ? '−' : ''}${formatINR(Math.abs(g.remainingBudget))}${remPctHTML(g.remainingBudget, g.budget)}</td>
-          <td class="py-2.5 px-2.5 text-right font-mono text-xs ${g.currentCpl > g.requiredCpl ? 'text-rose-400 font-bold' : 'text-slate-300'}">₹${formatNumber(g.currentCpl)}</td>
-          <td class="py-2.5 px-2.5 text-right font-mono text-xs text-cyan-300">₹${formatNumber(g.requiredCpl)}</td>
+          <td class="py-2.5 px-2.5 text-right font-mono text-xs ${g.requiredCpl > 0 && g.currentCpl > g.requiredCpl ? 'text-rose-400 font-bold' : 'text-slate-300'}">₹${formatNumber(g.currentCpl)}</td>
+          <td class="py-2.5 px-2.5 text-right font-mono text-xs whitespace-nowrap" title="Group Req. CPL = Remaining Budget (${formatINR(g.remainingBudget)}) ÷ Highest Project Pending (${formatNumber(g.maxProjectPending)})">
+            ${g.maxProjectPending <= 0
+              ? `<span class="text-slate-500">—</span><div class="text-[9px] font-sans text-slate-500">no pending</div>`
+              : g.remainingBudget <= 0
+              ? `<span class="text-rose-400 font-bold">₹0</span><div class="text-[9px] font-sans text-rose-400">no budget left</div>`
+              : `<span class="text-cyan-300 font-bold">₹${formatNumber(Math.round(g.requiredCpl * 100) / 100)}</span><div class="text-[9px] font-sans text-slate-500">÷ ${formatNumber(g.maxProjectPending)} pend.</div>`}
+          </td>
           <td class="py-2.5 px-2.5 text-center whitespace-nowrap">${g.highCount > 0 ? cplBadgeHTML('CPL HIGH', `${g.highCount} HIGH`) : cplBadgeHTML(g.cplStatus)}</td>
           <td class="py-2.5 px-2.5 text-center whitespace-nowrap">${g.prio ? priorityBadgeHTML(g.prio) : ''}</td>`;
         gtr.addEventListener('click', () => toggleGroup(g.groupCode));
@@ -906,7 +950,7 @@
             <td class="py-2.5 px-3 col-sticky-1">
               <button type="button" class="project-link inline-flex items-center gap-1.5 pl-8 text-left text-white hover:text-blue-400 group-hover:underline transition font-semibold w-full"
                 title="Click to filter by '${proj}' and view all running SG groups">
-                <span class="truncate block max-w-[170px]">${proj}</span>
+                <span class="truncate block max-w-[150px]">${proj}</span>
                 <svg class="w-3.5 h-3.5 text-blue-400 opacity-60 group-hover:opacity-100 flex-shrink-0 transition" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path>
                 </svg>
@@ -964,7 +1008,8 @@
 
     function matchesSearch(r, q) {
       return r.groupCode.toLowerCase().includes(q) || r.groupName.toLowerCase().includes(q) ||
-             r.project.toLowerCase().includes(q) || r.city.toLowerCase().includes(q);
+             r.project.toLowerCase().includes(q) || r.city.toLowerCase().includes(q) ||
+             (r.source || '').toLowerCase().includes(q);
     }
 
     function syncFilterDropdowns(sourceFilterKey) {
@@ -973,7 +1018,8 @@
       const statusEl = document.getElementById('statusFilter');
       const cplStatusEl = document.getElementById('cplStatusFilter');
       const searchVal = document.getElementById('searchInput').value.trim().toLowerCase();
-      const cur = { groupCode: groupCodeEl.value, project: projectEl.value, status: statusEl.value, cplStatus: cplStatusEl.value };
+      const sourceEl = document.getElementById('sourceFilter');
+      const cur = { groupCode: groupCodeEl.value, project: projectEl.value, status: statusEl.value, cplStatus: cplStatusEl.value, source: sourceEl.value };
 
       const passesExcept = (r, skip) => {
         if (searchVal && !matchesSearch(r, searchVal)) return false;
@@ -981,6 +1027,7 @@
         if (skip !== 'project' && cur.project !== 'ALL' && r.project !== cur.project) return false;
         if (skip !== 'status' && cur.status !== 'ALL' && r.status.toLowerCase() !== cur.status.toLowerCase()) return false;
         if (skip !== 'cplStatus' && cur.cplStatus !== 'ALL' && r.cplStatus !== cur.cplStatus.toUpperCase()) return false;
+        if (skip !== 'source' && !groupHasSource(r.groupCode, cur.source)) return false;
         return true;
       };
       // Priority filter laga ho to sirf usi priority wale groups ke options dikhein
@@ -1014,6 +1061,14 @@
         fill(cplStatusEl, 'All CPL', ['CPL OK', 'CPL HIGH', 'CPL NOT CALCULATED'].filter(c => avail.has(c)),
           c => c === 'CPL NOT CALCULATED' ? 'Not Calculated' : c);
       }
+      if (sourceFilterKey !== 'source') {
+        // jin groups ke rows baaki filters pass karte hain, unke sab sources
+        const codes = new Set(allCampaigns.filter(r => passesExceptFull(r, 'source')).map(r => r.groupCode));
+        const srcs = new Set();
+        codes.forEach(code => (groupSourceMap.get(code) || []).forEach(x => srcs.add(x)));
+        const order = v => v === 'Google' ? 0 : v === 'Other' ? 1 : v === 'Not Set' ? 9 : 2;
+        fill(sourceEl, 'All Sources', [...srcs].sort((a, b) => order(a) - order(b) || a.localeCompare(b)));
+      }
     }
 
     function executeFilter() {
@@ -1022,6 +1077,7 @@
       const p = document.getElementById('projectFilter').value;
       const s = document.getElementById('statusFilter').value;
       const c = document.getElementById('cplStatusFilter').value;
+      const src = document.getElementById('sourceFilter').value;
 
       // Priority chips ke counts: baaki sab filters lagakar (priority filter chhodkar)
       const basePool = allCampaigns.filter(r => {
@@ -1030,6 +1086,7 @@
         if (p !== 'ALL' && r.project !== p) return false;
         if (s !== 'ALL' && r.status.toLowerCase() !== s.toLowerCase()) return false;
         if (c !== 'ALL' && r.cplStatus !== c.toUpperCase()) return false;
+        if (!groupHasSource(r.groupCode, src)) return false;   // Source: group-wise
         return true;
       });
       groupPriorityMap = computeGroupPriorities(basePool);
@@ -1157,6 +1214,7 @@
       document.getElementById('groupCodeFilter').value = 'ALL';
       document.getElementById('projectFilter').value = 'ALL';
       document.getElementById('cplStatusFilter').value = 'ALL';
+      document.getElementById('sourceFilter').value = 'ALL';
       priorityFilter = 'ALL';
       sortColumn = 'priorityRank';
       sortAsc = true;
@@ -1171,15 +1229,16 @@
     function exportToCSV() {
       const headers = ["Group code","Group name","Location","Project","Requirement status","Leads required","Requirement delivered",
         "Cost share (INR)(Spent)","Group Pending Leads","Project Pending Leads","Budget (INR)","Remaining Budget (INR)","Required CPL","Current CPL","CPL STATUS",
-        "Group Priority","Group Delivery Completion %","Group Expected Budget (INR)","Group Budget Overrun %","Group CPL Difference %"];
+        "Group Priority","Group Delivery Completion %","Group Remaining Budget (INR)","Group Budget Overrun %","Group CPL Difference %","Group Required CPL","Source"];
       const q = v => `"${String(v).replace(/"/g, '""')}"`;
       const rows = [headers.join(',')];
       currentFiltered.forEach(r => rows.push([
         q(r.groupCode), q(r.groupName), q(r.city), q(r.project), q(r.status), r.leadsRequired, r.leadsDelivered,
         r.costShare, r.groupPending, r.projectPending, r.budget, Math.round(r.remainingBudget * 100) / 100, r.requiredCpl, r.currentCpl, q(r.cplStatus),
-        ...(gp => [q(gp.priority), gp.deliveryPct.toFixed(1), gp.expectedBudget,
-          gp.overrunPct === null ? '' : gp.overrunPct.toFixed(1), gp.cplDiffPct === null ? '' : gp.cplDiffPct.toFixed(1)])
-          (groupPriorityMap.get(r.groupCode) || computeGroupPriorities([r]).get(r.groupCode))
+        ...(gp => [q(gp.priority), gp.deliveryPct.toFixed(1), Math.round(gp.remainingBudget * 100) / 100,
+          gp.overrunPct === null ? '' : gp.overrunPct.toFixed(1), gp.cplDiffPct === null ? '' : gp.cplDiffPct.toFixed(1), gp.requiredCpl ? gp.requiredCpl.toFixed(2) : 0])
+          (groupPriorityMap.get(r.groupCode) || computeGroupPriorities([r]).get(r.groupCode)),
+        q(r.source)
       ].join(',')));
       const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
