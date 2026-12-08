@@ -6,6 +6,7 @@
   <title>Real Estate Campaign Performance Dashboard</title>
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <style>
     body {
       font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -48,22 +49,23 @@
         <div class="w-9 h-9 rounded-lg bg-blue-600/20 border border-blue-500/40 flex items-center justify-center text-blue-400 font-bold text-base">SG</div>
         <div>
           <h1 class="text-sm md:text-base font-bold text-white tracking-tight">Campaign Performance & Lead Fulfillment</h1>
-          <p class="text-[11px] text-slate-400">Live data from Google Sheet · <span id="lastSyncText">Loading…</span></p>
+          <p class="text-[11px] text-slate-400">Data from Excel · <span id="lastSyncText">Koi file upload nahi hui</span></p>
         </div>
       </div>
 
       <div class="flex items-center gap-2">
         <span id="sheetStatusBadge" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 text-slate-300 border border-slate-700 rounded-lg text-xs font-medium">
           <span id="sheetStatusDot" class="w-2 h-2 rounded-full bg-amber-400"></span>
-          <span id="sheetStatusText">Connecting…</span>
+          <span id="sheetStatusText">No file</span>
         </span>
 
-        <button onclick="fetchGoogleSheetData(true)" title="Fetch latest updates from Google Sheet"
-          class="inline-flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 rounded-lg text-xs font-medium shadow-sm transition">
+        <input type="file" id="excelFileInput" accept=".xlsx,.xls,.xlsm,.csv" class="hidden" onchange="handleExcelFile(this.files[0]); this.value='';" />
+        <button onclick="document.getElementById('excelFileInput').click()" title="Excel (.xlsx / .xls / .csv) file upload karein"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-medium shadow-sm transition">
           <svg id="refreshIcon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"></path>
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"></path>
           </svg>
-          <span>Sync</span>
+          <span>Upload Excel</span>
         </button>
 
         <button onclick="exportToCSV()"
@@ -246,7 +248,7 @@
             </tr>
           </thead>
           <tbody id="projectsTableBody" class="divide-y divide-slate-800/80 bg-slate-900/40">
-            <tr><td colspan="15" class="text-center py-10 text-slate-400">Google Sheet se data load ho raha hai…</td></tr>
+            <tr><td colspan="15" class="text-center py-10 text-slate-400">Excel file upload karein (upar <b>Upload Excel</b> dabayein, ya file yahan drag &amp; drop karein)</td></tr>
           </tbody>
         </table>
       </div>
@@ -291,16 +293,13 @@
   </div>
 
   <script>
-    // ================== GOOGLE SHEET CONFIG ==================
-    const SHEET_ID = '1gOEz-XBlp3bv2XKYTBekbbwV6du8B2BnP7Y9W1bUNOw';
-    const SHEET_GID = '0';                       // tab ka gid (URL me #gid=0)
+    // ================== CONFIG ==================
     const DEFAULT_REQUIRED_CPL = 225;              // Required CPL khali ho to ye value lagegi
     // ---- Priority classification rules ----
     const CPL_DIFF_LIMIT = 30;            // CPL Difference > 30% => P2 / P3
     const GOOD_DELIVERY_MIN = 55;         // Delivery Completion 55%–100% => P2, below 55% => P3
     const PRIORITY_ORDER = { 'P1': 1, 'P2': 2, 'P3': 3, 'To Be Checked': 4 };
-    const AUTO_REFRESH_MS = 2 * 60 * 1000;       // har 2 minute me auto-sync (0 = band)
-    const SHEET_CSV_URL = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:csv&gid=${SHEET_GID}`;
+    const STORAGE_KEY = 'campaignDashboardExcelData';   // last uploaded Excel browser me yaad rehti hai
     // =========================================================
 
     let allCampaigns = [];
@@ -326,28 +325,6 @@
 
     function escapeHTML(str) {
       return String(str).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-    }
-
-    // Full CSV parser (quotes, commas & line-breaks inside cells handle karta hai)
-    function parseCSV(text) {
-      const rows = [];
-      let row = [], cur = '', inQuotes = false;
-      for (let i = 0; i < text.length; i++) {
-        const c = text[i];
-        if (inQuotes) {
-          if (c === '"') {
-            if (text[i + 1] === '"') { cur += '"'; i++; }
-            else inQuotes = false;
-          } else cur += c;
-        } else if (c === '"') inQuotes = true;
-        else if (c === ',') { row.push(cur.trim()); cur = ''; }
-        else if (c === '\n' || c === '\r') {
-          if (c === '\r' && text[i + 1] === '\n') i++;
-          row.push(cur.trim()); rows.push(row); row = []; cur = '';
-        } else cur += c;
-      }
-      if (cur !== '' || row.length) { row.push(cur.trim()); rows.push(row); }
-      return rows.filter(r => r.some(v => v !== ''));
     }
 
     const cleanNum = (val) => {
@@ -509,106 +486,116 @@
         `<tr><td colspan="15" class="text-center py-10 text-slate-400">${html}</td></tr>`;
     }
 
-    // Method A: CSV fetch
-    async function fetchRowsViaCSV() {
-      const response = await fetch(`${SHEET_CSV_URL}&_=${Date.now()}`, { cache: 'no-store' });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const csvText = await response.text();
-      if (/^\s*<(!doctype|html)/i.test(csvText)) throw new Error('Sheet private hai (login page aaya)');
-      return parseCSV(csvText);
+    // ---------- Excel upload ----------
+    // Heading row dhoondhna (agar upar title / khaali rows hon to bhi)
+    function findHeaderRow(rows) {
+      for (let i = 0; i < Math.min(rows.length, 15); i++) {
+        const norm = rows[i].map(h => String(h || '').toLowerCase().replace(/[^a-z]/g, ''));
+        if (norm.some(h => h.includes('groupcode'))) return i;
+      }
+      return 0;
     }
 
-    // Method B: Script-tag (JSONP) fallback — CORS / file:// issues bypass karta hai
-    function fetchRowsViaScript() {
+    // Excel ke rows (array of arrays) se dashboard ka data banana — Google Sheet wala same logic
+    function rowsToCampaigns(rows) {
+      const h = findHeaderRow(rows);
+      const header = rows[h] || [];
+      const colMap = buildColumnMap(header);
+      const parsed = [];
+      for (let i = h + 1; i < rows.length; i++) {
+        const cols = rows[i].map(v => (v === null || v === undefined) ? '' : String(v).trim());
+        const code = cols[colMap.groupCode];
+        if (cols.length >= 3 && code && String(code).trim()) parsed.push(normalizeRow(cols, colMap, i));
+      }
+      return parsed;
+    }
+
+    function readWorkbookRows(file) {
       return new Promise((resolve, reject) => {
-        const cb = '__gsheetCb_' + Date.now();
-        const script = document.createElement('script');
-        let done = false;
-        const finish = (fn, val) => {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          try { delete window[cb]; } catch (e) { window[cb] = undefined; }
-          script.remove();
-          fn(val);
+        if (typeof XLSX === 'undefined') return reject(new Error('Excel library load nahi hui (internet check karein)'));
+        const reader = new FileReader();
+        reader.onerror = () => reject(new Error('File padh nahi paye'));
+        reader.onload = (e) => {
+          try {
+            const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array' });
+            // Pehli sheet jisme data mile wahi use hogi
+            for (const name of wb.SheetNames) {
+              const rows = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: '', raw: true, blankrows: false });
+              if (rowsToCampaigns(rows).length) return resolve({ rows, sheetName: name });
+            }
+            reject(new Error('File me koi valid row nahi mili (heading me "Group code" column hona chahiye)'));
+          } catch (err) { reject(new Error('Ye Excel file read nahi ho payi: ' + err.message)); }
         };
-        const timer = setTimeout(() => finish(reject, new Error('Timeout — sheet response nahi aaya')), 15000);
-
-        window[cb] = (resp) => {
-          if (!resp || resp.status === 'error') {
-            const e = resp && resp.errors && resp.errors[0];
-            return finish(reject, new Error((e && (e.detailed_message || e.message)) || 'Google Sheet error'));
-          }
-          const t = resp.table;
-          const header = t.cols.map(c => c.label || c.id || '');
-          const rows = (t.rows || []).map(r => (r.c || []).map(cell => {
-            if (!cell) return '';
-            if (typeof cell.v === 'number') return String(cell.v);
-            return cell.v != null ? String(cell.v) : (cell.f != null ? String(cell.f) : '');
-          }));
-          finish(resolve, [header, ...rows]);
-        };
-
-        // Private sheet par Google login page bhejta hai -> callback kabhi call nahi hota
-        script.onload = () => setTimeout(() => finish(reject, new Error('Sheet private hai — "Anyone with the link → Viewer" set karein')), 800);
-        script.onerror = () => finish(reject, new Error('Sheet load nahi hui (internet ya access issue)'));
-        script.src = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?tqx=out:json;responseHandler:${cb}&gid=${SHEET_GID}&headers=1&_=${Date.now()}`;
-        document.head.appendChild(script);
+        reader.readAsArrayBuffer(file);
       });
     }
 
-    async function fetchGoogleSheetData(isManual = false) {
+    function applyLoadedRows(rows, label, savedAt) {
+      const parsed = rowsToCampaigns(rows);
+      if (!parsed.length) throw new Error('File me koi valid campaign row nahi mili');
+      allCampaigns = parsed;
+      buildGroupSourceMap();
+      setSheetStatus('ok', `Loaded · ${allCampaigns.length} rows`);
+      document.getElementById('lastSyncText').textContent =
+        `${label} · ${new Date(savedAt).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+      syncFilterDropdowns();
+      executeFilter();
+      updateProjectActiveBanner();
+    }
+
+    async function handleExcelFile(file) {
+      if (!file) return;
       if (isFetching) return;
       isFetching = true;
-      const refreshIcon = document.getElementById('refreshIcon');
-      refreshIcon.classList.add('animate-spin');
-      setSheetStatus('loading', 'Syncing…');
-
+      setSheetStatus('loading', 'Reading…');
       try {
-        let rows;
-        try {
-          rows = await fetchRowsViaCSV();
-        } catch (csvErr) {
-          console.warn('CSV method failed, trying script method:', csvErr);
-          rows = await fetchRowsViaScript();
-        }
-        if (!rows || rows.length < 2) throw new Error('Sheet khali hai ya read nahi ho payi');
-
-        const colMap = buildColumnMap(rows[0]);
-        const parsed = [];
-        for (let i = 1; i < rows.length; i++) {
-          const cols = rows[i];
-          const code = cols[colMap.groupCode];
-          if (cols.length >= 3 && code && String(code).trim()) {
-            parsed.push(normalizeRow(cols, colMap, i));
-          }
-        }
-        if (parsed.length === 0) throw new Error('Sheet me koi valid campaign row nahi mili (Row 1 me headings check karein)');
-
-        allCampaigns = parsed;
-        buildGroupSourceMap();
-        setSheetStatus('ok', `Live · ${allCampaigns.length} rows`);
-        document.getElementById('lastSyncText').textContent =
-          'Last synced ' + new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-
-        syncFilterDropdowns();
-        executeFilter();
-        updateProjectActiveBanner();
-        if (isManual) showToast(`Google Sheet se ${allCampaigns.length} rows sync ho gayi!`);
+        const { rows, sheetName } = await readWorkbookRows(file);
+        const label = `${file.name} (${sheetName})`;
+        const savedAt = Date.now();
+        applyLoadedRows(rows, label, savedAt);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify({ rows, label, savedAt })); } catch (e) { console.warn('Data save nahi hua (browser storage):', e); }
+        showToast(`${file.name} se ${allCampaigns.length} rows load ho gayi!`);
       } catch (err) {
-        console.error('Google Sheet fetch failed:', err);
-        setSheetStatus('error', 'Sync failed');
-        document.getElementById('lastSyncText').textContent = 'Sync failed: ' + err.message;
-        if (allCampaigns.length === 0) {
+        console.error('Excel load failed:', err);
+        setSheetStatus(allCampaigns.length ? 'ok' : 'error', allCampaigns.length ? `Loaded · ${allCampaigns.length} rows` : 'Load failed');
+        if (!allCampaigns.length) {
           showTableMessage(`<div class="text-rose-400 font-semibold mb-1">Data load nahi hua</div>
             <div class="text-[11px]">Reason: ${escapeHTML(err.message)}</div>
-            <div class="text-[11px] mt-1">Sheet ko “Anyone with the link → Viewer” par share karein, phir Sync dabayein.</div>`);
+            <div class="text-[11px] mt-1">Google Sheet jaisa same format wali Excel file upload karein (Row 1 me headings).</div>`);
         }
-        if (isManual || allCampaigns.length === 0) showToast(`Error: ${err.message}`, true);
+        showToast(`Error: ${err.message}`, true);
       } finally {
-        refreshIcon.classList.remove('animate-spin');
         isFetching = false;
       }
+    }
+
+    // Pichhli upload ki hui file ka data wapas lana (page refresh par)
+    function restoreSavedData() {
+      try {
+        const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+        if (saved && saved.rows) { applyLoadedRows(saved.rows, saved.label, saved.savedAt); return true; }
+      } catch (e) { console.warn('Saved data restore nahi hua:', e); }
+      return false;
+    }
+
+    // Drag & drop se bhi file upload
+    function setupDragDrop() {
+      let overlay = null;
+      const show = (on) => {
+        if (on && !overlay) {
+          overlay = document.createElement('div');
+          overlay.className = 'fixed inset-0 z-50 bg-slate-950/80 border-4 border-dashed border-emerald-500 flex items-center justify-center text-emerald-300 text-base font-bold pointer-events-none';
+          overlay.textContent = 'Excel file yahan chhodein';
+          document.body.appendChild(overlay);
+        } else if (!on && overlay) { overlay.remove(); overlay = null; }
+      };
+      window.addEventListener('dragover', e => { e.preventDefault(); show(true); });
+      window.addEventListener('dragleave', e => { if (!e.relatedTarget) show(false); });
+      window.addEventListener('drop', e => {
+        e.preventDefault(); show(false);
+        const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (f) handleExcelFile(f);
+      });
     }
 
     function showToast(message, isError = false) {
@@ -912,11 +899,7 @@
               <span class="text-[10px] font-semibold text-slate-400 bg-slate-800 border border-slate-700 rounded px-1.5 py-0.5">${g.memberCount} member${g.memberCount > 1 ? 's' : ''}</span>
             </span>
           </td>
-          <td class="py-2.5 px-3 text-slate-200 font-medium col-sticky-2 border-r border-slate-700/70" title="${escapeHTML(g.groupName)}">
-            <div class="truncate">${escapeHTML(g.groupName)}</div>
-            <div class="mt-0.5 flex flex-wrap gap-1">${[...(groupSourceMap.get(g.groupCode) || [])].map(x =>
-              `<span class="px-1.5 py-px rounded text-[9px] font-semibold border ${x === 'Google' ? 'bg-sky-500/10 text-sky-300 border-sky-500/30' : x === 'Not Set' ? 'bg-slate-800 text-slate-500 border-slate-700' : 'bg-fuchsia-500/10 text-fuchsia-300 border-fuchsia-500/30'}">${escapeHTML(x)}</span>`).join('')}</div>
-          </td>
+          <td class="py-3 px-3 text-slate-200 font-medium truncate col-sticky-2 border-r border-slate-700/70" title="${escapeHTML(g.groupName)}">${escapeHTML(g.groupName)}</td>
           <td class="py-2.5 px-2.5 text-center whitespace-nowrap" title="${g.openCount} Open · ${g.metCount} Met">${statusBadgeHTML(g.status)}</td>
           <td class="py-2.5 px-3 min-w-[120px]">${fulfillmentHTML(g.leadsDelivered, g.leadsRequired)}</td>
           <td class="py-2.5 px-2.5 text-right font-bold text-slate-100">${formatNumber(g.leadsRequired)}</td>
@@ -1253,8 +1236,8 @@
       try { if (localStorage.getItem('filterPanelOpen') === '0') toggleFilterPanel(false); } catch (e) {}
       document.getElementById('pageSizeSelect').value = 'ALL';
       document.getElementById('statusFilter').value = 'Open';
-      fetchGoogleSheetData();
-      if (AUTO_REFRESH_MS > 0) setInterval(() => fetchGoogleSheetData(false), AUTO_REFRESH_MS);
+      setupDragDrop();
+      if (!restoreSavedData()) setSheetStatus('error', 'No file');
     };
   </script>
 </body>
