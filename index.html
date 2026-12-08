@@ -242,13 +242,14 @@
               <th onclick="sortTable('costShare')" class="py-2.5 px-3 text-right cursor-pointer hover:text-white">Cost Share (₹) <span id="sort_costShare" class="text-[9px] text-blue-400"></span></th>
               <th onclick="sortTable('remainingBudget')" class="py-2.5 px-3 text-right cursor-pointer hover:text-white" title="Budget − Cost Share">Remaining Budget (₹) <span id="sort_remainingBudget" class="text-[9px] text-blue-400"></span></th>
               <th onclick="sortTable('currentCpl')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white">Cur. CPL <span id="sort_currentCpl" class="text-[9px] text-blue-400"></span></th>
+              <th onclick="sortTable('targetCpl')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white" title="Excel ka 'Target CPL' column; na ho to Required CPL (default ₹225)">Target CPL <span id="sort_targetCpl" class="text-[9px] text-blue-400"></span></th>
               <th onclick="sortTable('requiredCpl')" class="py-2.5 px-2.5 text-right cursor-pointer hover:text-white" title="Required CPL (default ₹225)">Req. CPL <span id="sort_requiredCpl" class="text-[9px] text-blue-400"></span></th>
               <th onclick="sortTable('cplStatus')" class="py-2.5 px-2.5 text-center cursor-pointer hover:text-white">CPL Status <span id="sort_cplStatus" class="text-[9px] text-blue-400"></span></th>
               <th onclick="sortTable('priorityRank')" class="py-2.5 px-2.5 text-center cursor-pointer hover:text-white">Priority <span id="sort_priorityRank" class="text-[9px] text-blue-400"></span></th>
             </tr>
           </thead>
           <tbody id="projectsTableBody" class="divide-y divide-slate-800/80 bg-slate-900/40">
-            <tr><td colspan="15" class="text-center py-10 text-slate-400">Excel file upload karein (upar <b>Upload Excel</b> dabayein, ya file yahan drag &amp; drop karein)</td></tr>
+            <tr><td colspan="16" class="text-center py-10 text-slate-400">Excel file upload karein (upar <b>Upload Excel</b> dabayein, ya file yahan drag &amp; drop karein)</td></tr>
           </tbody>
         </table>
       </div>
@@ -351,7 +352,8 @@
       requiredCpl:    { keys: ['requiredcpl'], fallback: 10 },
       currentCpl:     { keys: ['currentcpl'], fallback: 11 },
       cplStatus:      { keys: ['cplstatus'], fallback: 12 },
-      source:         { keys: ['source'], fallback: 13 }          // Column N: Google / Other
+      source:         { keys: ['source'], fallback: 13 },         // Column N: Google / Other
+      targetCpl:      { keys: ['targetcpl'], fallback: -1 }       // optional: Excel me 'Target CPL' column ho to
     };
 
     function buildColumnMap(headerRow) {
@@ -421,7 +423,9 @@
         requiredCpl: reqCpl,
         currentCpl: curCpl,
         cplStatus: cplStat,
-        source: normalizeSource(get('source'))
+        source: normalizeSource(get('source')),
+        // Target CPL: Excel me 'Target CPL' column ho to wahi, warna Required CPL (default ₹225)
+        targetCpl: cleanNum(get('targetCpl')) || reqCpl
       };
       row.remainingBudget = row.budget - row.costShare;   // Remaining Budget = Budget − Cost Share
       return row;
@@ -483,7 +487,7 @@
 
     function showTableMessage(html) {
       document.getElementById('projectsTableBody').innerHTML =
-        `<tr><td colspan="15" class="text-center py-10 text-slate-400">${html}</td></tr>`;
+        `<tr><td colspan="16" class="text-center py-10 text-slate-400">${html}</td></tr>`;
     }
 
     // ---------- Excel upload ----------
@@ -809,6 +813,7 @@
           budget: sumK('budget'),
           remainingBudget: sumK('budget') - costShare,
           requiredCpl,
+          targetCpl: m.length ? sumK('targetCpl') / m.length : DEFAULT_REQUIRED_CPL,   // members ka Target CPL (average)
           maxProjectPending,
           currentCpl,
           highCount,
@@ -910,6 +915,7 @@
           <td class="py-2.5 px-3 text-right text-indigo-300 font-mono text-xs whitespace-nowrap font-semibold">${formatINR(g.costShare)}${spentPctHTML(g.costShare, g.budget)}</td>
           <td class="py-2.5 px-3 text-right font-mono text-xs font-bold whitespace-nowrap ${remClass(g.remainingBudget)}">${g.remainingBudget < 0 ? '−' : ''}${formatINR(Math.abs(g.remainingBudget))}${remPctHTML(g.remainingBudget, g.budget)}</td>
           <td class="py-2.5 px-2.5 text-right font-mono text-xs ${g.requiredCpl > 0 && g.currentCpl > g.requiredCpl ? 'text-rose-400 font-bold' : 'text-slate-300'}">₹${formatNumber(g.currentCpl)}</td>
+          <td class="py-2.5 px-2.5 text-right font-mono text-xs font-bold text-sky-300 whitespace-nowrap">₹${formatNumber(Math.round(g.targetCpl * 100) / 100)}</td>
           <td class="py-2.5 px-2.5 text-right font-mono text-xs whitespace-nowrap" title="Group Req. CPL = Remaining Budget (${formatINR(g.remainingBudget)}) ÷ Highest Project Pending (${formatNumber(g.maxProjectPending)})">
             ${g.maxProjectPending <= 0
               ? `<span class="text-slate-500">—</span><div class="text-[9px] font-sans text-slate-500">no pending</div>`
@@ -950,6 +956,7 @@
             <td class="py-2 px-3 text-right text-indigo-300 font-mono text-xs whitespace-nowrap">${formatINR(row.costShare)}${spentPctHTML(row.costShare, row.budget)}</td>
             <td class="py-2 px-3 text-right font-mono text-xs whitespace-nowrap ${remClass(row.remainingBudget)}">${row.remainingBudget < 0 ? '−' : ''}${formatINR(Math.abs(row.remainingBudget))}${remPctHTML(row.remainingBudget, row.budget)}</td>
             <td class="py-2 px-2.5 text-right font-mono text-xs ${row.currentCpl > row.requiredCpl ? 'text-rose-400 font-bold' : 'text-slate-300'}">₹${formatNumber(row.currentCpl)}</td>
+            <td class="py-2 px-2.5 text-right font-mono text-xs text-sky-300 whitespace-nowrap">₹${formatNumber(row.targetCpl)}</td>
             <td class="py-2 px-2.5 text-right font-mono text-xs text-cyan-300">₹${formatNumber(row.requiredCpl)}</td>
             <td class="py-2 px-2.5 text-center whitespace-nowrap">${cplBadgeHTML(row.cplStatus)}</td>
             <td class="py-2 px-2.5 text-center text-slate-600">—</td>`;
@@ -960,7 +967,7 @@
     }
 
     function updateSortIndicators() {
-      ['groupCode','groupName','project','status','leadsRequired','leadsDelivered','groupPending','projectPending','costShare','budget','remainingBudget','currentCpl','requiredCpl','cplStatus','priorityRank']
+      ['groupCode','groupName','project','status','leadsRequired','leadsDelivered','groupPending','projectPending','costShare','budget','remainingBudget','currentCpl','targetCpl','requiredCpl','cplStatus','priorityRank']
         .forEach(col => {
           const el = document.getElementById(`sort_${col}`);
           if (el) el.textContent = sortColumn === col ? (sortAsc ? ' ▲' : ' ▼') : '';
@@ -1212,7 +1219,7 @@
     function exportToCSV() {
       const headers = ["Group code","Group name","Location","Project","Requirement status","Leads required","Requirement delivered",
         "Cost share (INR)(Spent)","Group Pending Leads","Project Pending Leads","Budget (INR)","Remaining Budget (INR)","Required CPL","Current CPL","CPL STATUS",
-        "Group Priority","Group Delivery Completion %","Group Remaining Budget (INR)","Group Budget Overrun %","Group CPL Difference %","Group Required CPL","Source"];
+        "Group Priority","Group Delivery Completion %","Group Remaining Budget (INR)","Group Budget Overrun %","Group CPL Difference %","Group Required CPL","Source","Target CPL"];
       const q = v => `"${String(v).replace(/"/g, '""')}"`;
       const rows = [headers.join(',')];
       currentFiltered.forEach(r => rows.push([
@@ -1221,7 +1228,7 @@
         ...(gp => [q(gp.priority), gp.deliveryPct.toFixed(1), Math.round(gp.remainingBudget * 100) / 100,
           gp.overrunPct === null ? '' : gp.overrunPct.toFixed(1), gp.cplDiffPct === null ? '' : gp.cplDiffPct.toFixed(1), gp.requiredCpl ? gp.requiredCpl.toFixed(2) : 0])
           (groupPriorityMap.get(r.groupCode) || computeGroupPriorities([r]).get(r.groupCode)),
-        q(r.source)
+        q(r.source), r.targetCpl
       ].join(',')));
       const blob = new Blob(['\uFEFF' + rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
